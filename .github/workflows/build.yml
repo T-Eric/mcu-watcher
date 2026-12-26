@@ -15,6 +15,10 @@ jobs:
       - run: python -m pip install -e ./adapter
       - run: python -m mcu_watcher.catalog --check src/main/resources/microeval/watcher_catalog.json
       - run: bash gradlew --no-daemon build
+      - run: bash gradlew --no-daemon exportScenes --args="build/scenes 1729 10"
+      - run: python tests/check_export.py build/scenes
+      - run: bash gradlew --no-daemon exportScenes --args="build/wide 1729 10 --wide"
+      - run: python tests/check_wide.py build/scenes build/wide
       - uses: actions/upload-artifact@v4
         with:
           name: mcu-watcher

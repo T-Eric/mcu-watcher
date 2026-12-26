@@ -40,3 +40,24 @@ tasks.withType(JavaCompile).configureEach {
 jar {
     from('LICENSE') { rename { 'LICENSE_mcu-watcher' } }
 }
+
+// Only this entry point targets Java 8. Never bundle the proprietary engine.
+if (project.hasProperty('mineStudioJar')) {
+    def engine = file(project.property('mineStudioJar'))
+    def legacy = tasks.register('compileMineStudio', JavaCompile) {
+        source = fileTree('src/minestudio/java') { include '**/*.java' }
+        classpath = files(engine)
+        destinationDirectory = layout.buildDirectory.dir('classes/java/minestudio')
+        options.release = 8
+        options.compilerArgs.add('-proc:none')
+    }
+    jar { from legacy }
+    sourcesJar { from 'src/minestudio/java' }
+}
+
+tasks.register('exportScenes', JavaExec) {
+    group = 'application'
+    // The exporter uses only Gson. Do not resolve a Minecraft development client.
+    classpath = files(sourceSets.main.output, configurations.compileClasspath.filter { it.name.startsWith('gson-') })
+    mainClass = 'org.mcuwatcher.scenes.ExportScenes'
+}

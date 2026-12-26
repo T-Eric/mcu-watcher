@@ -9,6 +9,7 @@
   "mcuwatcher.family.combat": "战斗与实体",
   "mcuwatcher.family.mine": "采掘与收集",
   "mcuwatcher.family.explore": "移动与探索",
+  "mcuwatcher.random": "随机场景",
   "mcuwatcher.start": "开始",
   "mcuwatcher.stop": "结束",
   "mcuwatcher.hud_on": "显示 HUD",
@@ -16,7 +17,7 @@
   "mcuwatcher.result_count": "找到 %s 项任务",
   "mcuwatcher.enable_hint": "在考场世界运行 /mcu_watch enable 以启用评测",
   "mcuwatcher.enabled": "已启用考场。按 F8 选择任务。",
-  "mcuwatcher.help": "按 F8 选任务。命令支持 start、status、stop、enable 和 reload。",
+  "mcuwatcher.help": "按 F8 选任务。命令支持 random、wide、replay、corner、start、status、stop、enable 和 reload。",
   "mcuwatcher.unknown_task": "找不到任务 %s",
   "mcuwatcher.reloaded": "已加载 %s 个 Watcher 任务"
 }

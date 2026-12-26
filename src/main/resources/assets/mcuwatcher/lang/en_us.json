@@ -9,6 +9,7 @@
   "mcuwatcher.family.combat": "Combat & entities",
   "mcuwatcher.family.mine": "Mine & collect",
   "mcuwatcher.family.explore": "Move & explore",
+  "mcuwatcher.random": "Random",
   "mcuwatcher.start": "Start",
   "mcuwatcher.stop": "Stop",
   "mcuwatcher.hud_on": "HUD on",
@@ -16,7 +17,7 @@
   "mcuwatcher.result_count": "%s matching tasks",
   "mcuwatcher.enable_hint": "To prepare this exam world, use /mcu_watch enable",
   "mcuwatcher.enabled": "Exam world enabled. Press F8 to choose a task.",
-  "mcuwatcher.help": "F8 opens the picker. Commands include start, status, stop, enable and reload.",
+  "mcuwatcher.help": "F8 opens the picker. Commands include random, wide, replay, corner, start, status, stop, enable and reload.",
   "mcuwatcher.unknown_task": "Unknown Watcher task %s",
   "mcuwatcher.reloaded": "Loaded %s Watcher tasks"
 }

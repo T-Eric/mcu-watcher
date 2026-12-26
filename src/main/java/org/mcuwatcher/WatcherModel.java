@@ -51,7 +51,7 @@ final class WatcherModel {
 
     private static boolean validId(String id) { return id != null && id.matches("[a-z][a-z0-9_]*"); }
 
-    private static void validateDefinition(Definition task) throws IOException {
+    static void validateDefinition(Definition task) throws IOException {
         if (task == null) throw new IOException("Missing task definition");
         if (!validId(task.id) || task.family == null || !FAMILIES.contains(task.family)
                 || task.title == null || task.title.isBlank() || task.steps == null || task.steps.isEmpty()
@@ -68,9 +68,10 @@ final class WatcherModel {
 
     record Definition(String id, String family, String title, List<Goal> steps, List<String> setup,
                       List<JsonObject> ready, List<JsonObject> hud, double[] start, float yaw, float pitch,
-                      int seconds, int[] map_marker, int[] frame, String scope) {
+                      int seconds, int[] map_marker, int[] frame, String scope, JsonObject scene, List<int[]> route) {
         Definition {
             if (setup == null) setup = List.of();
+            if (route == null) route = List.of();
             if (ready == null) ready = List.of();
             if (hud == null) hud = List.of();
             if (start == null) start = new double[] {0.5, 92, 0.5};

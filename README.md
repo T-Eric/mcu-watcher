@@ -4,9 +4,13 @@ Minecraft Java 26.3 Fabric 微评测 Mod。内置 **87 个任务、323 个检查
 
 内置题库从 MCU-Turbo 的 Simple／Hard 整理而来，包含 85 个上游对应任务和 2 个本地补充题。`scope: "bounded"` 表示检查明确限定的场景，`scope: "partial"` 表示只计可客观复现的子目标，例如固定瀑布的水源和连续下落水柱。任务按本地考场规格评分。 [MCU 源码及任务](https://github.com/CraftJarvis/MCU) · [MCU 论文](https://arxiv.org/abs/2310.08367)
 
+**0.4.1 扩展探索**　输入 `/mcu_watch wide explore_chest 1729 8` 开启 35×45 的考场。只用于允许重建的专用存档。F8 中选 `__v08_wide` 这类预置题再选“随机场景”也会使用扩展模式。
+
+**常规随机场景**　F8 选题后点“随机场景”，或输入 `/mcu_watch random mine_diamond_ore 1729 8`。用 `/mcu_watch replay` 重开。原始 87 题均可按种子生成，常规环境不会额外放出追击怪物。参阅[随机化、引导和导出](docs/scene-generator.md)与[MineStudio 的 Java 8 入口](docs/agent-integration.md)。
+
 ## 安装并开始一轮
 
-1. 在 HMCL 或其他启动器中创建 **Minecraft Java 26.3** 实例，使用 **Java 25** 和 **Fabric Loader 0.20.1**。将 `mcu-watcher-0.3.0.jar` 和 `fabric-api-0.169.0+26.3.jar` 放进该实例的 `mods/`。这套版本是本地验证组合。SpeedRunIGT 可选，只有安装后才会接收分段。
+1. 在 HMCL 或其他启动器中创建 **Minecraft Java 26.3** 实例，使用 **Java 25** 和 **Fabric Loader 0.20.1**。将 `mcu-watcher-0.4.1.jar` 和 `fabric-api-0.169.0+26.3.jar` 放进该实例的 `mods/`。这套版本是本地验证组合。SpeedRunIGT 可选，只有安装后才会接收分段。
 2. 启动游戏，创建一个单人考试存档，开启允许作弊／命令。建议用超平坦世界并在原点附近进入主世界。进入后输入 `/mcu_watch enable`。启用标记保存在当前存档，后续进入同一存档时直接选题即可。
 3. 在游戏画面按 **F8**，可以按英文题名或任务 ID 搜索，右侧按钮切换类别。点击一条结果，再点**开始**。等待考场加载，按左上角 HUD 的当前步骤操作。
 4. HUD 显示 **PASSED** 就完成了。按 F8 选下一题或重试，点击**结束**可中止当前题。退出前可以查看 `mcu-watcher/events.jsonl`。
@@ -17,6 +21,10 @@ Minecraft Java 26.3 Fabric 微评测 Mod。内置 **87 个任务、323 个检查
 | --- | --- |
 | `/mcu_watch enable` | 给当前考试存档启用 Watcher。需要允许命令。 |
 | `/mcu_watch start <task_id>` | 直接开题。Tab 补全任务 ID。 |
+| `/mcu_watch random <task_id> [seed] [index]` | 在游戏内生成随机场景，可显式指定主种子及组内序号。 |
+| `/mcu_watch wide <task_id> [seed] [index]` | 只接受探索类 14 题。范围 X −17…17、Z −26…18。 |
+| `/mcu_watch replay` | 按上一局定义重新开始。 |
+| `/mcu_watch corner <task_id> [seed] [index]` | 额外的主动追击模式，Tab 补全 8 个任务。 |
 | `/mcu_watch status` | 查看运行、通过、失败或中止以及完成步数。 |
 | `/mcu_watch stop` | 中止当前题，写入终态。 |
 | `/mcu_watch reload` | 重新读取题包与设置。需要允许命令。已开始的回合沿用开题时的定义。 |
@@ -49,7 +57,7 @@ F8 可以在 Minecraft 的“选项 → 控制 → 按键绑定 → MCU Watcher�
 ## DIY 与 agent 接入
 
 - [编写任务包](docs/task-packs.md)。新增或覆盖任务时把 JSON 放到 `config/mcu-watcher/tasks/`。常见采矿、制作、建造、战斗和探索可直接改参数。新类型可以组合现有判据，或给 Java 引擎添加传感器。
-- [键鼠 agent、Python 和 MineStudio](docs/agent-integration.md)。实时 Minecraft 走原生键鼠与 JSONL，兼容已有桌面控制器。MCU 的 MineStudio 1.16.5 走 Python 回调和原生 `env.step()`，附有六题复现实验和负例。
+- [键鼠 agent、Python 和 MineStudio](docs/agent-integration.md)。实时 Minecraft 走原生键鼠与 JSONL，兼容已有桌面控制器。MineStudio 1.16.5 可使用双入口构建的 Java 8 判定器和 14 种随机任务，也可继续使用原来的六题 Python 回调。
 
 ## 从源码构建
 
@@ -63,7 +71,7 @@ F8 可以在 Minecraft 的“选项 → 控制 → 按键绑定 → MCU Watcher�
 bash gradlew build
 ```
 
-发布或安装使用 `build/libs/mcu-watcher-0.3.0.jar`。同目录的 `-sources.jar` 用于阅读源码。开发时可用 `gradlew runClient` 启动测试客户端。`.github/workflows/build.yml` 检查题库与源码是否同步，并产出构建文件。
+需要在 MineStudio 内运行 Java 判定器时，请按[接入说明](docs/agent-integration.md)提供本机引擎的编译路径。常规构建只带 Fabric 入口。发布或安装使用 `build/libs/mcu-watcher-0.4.1.jar`。同目录的 `-sources.jar` 用于阅读源码。开发时可用 `gradlew runClient` 启动测试客户端。`.github/workflows/build.yml` 检查题库与源码是否同步，并产出构建文件。
 
 ```text
 src/main/java/org/mcuwatcher/       游戏界面、设置、判定引擎和实时传感器
@@ -76,4 +84,4 @@ License: MIT. See [LICENSE](LICENSE).
 
 ### English quick start
 
-Run the release JAR with Minecraft Java 26.3, Java 25, Fabric Loader 0.20.1 and Fabric API 0.169.0+26.3. Create a disposable single-player world with commands enabled, type `/mcu_watch enable` near the Overworld origin, then press **F8** to select and start a task. Use `/mcu_watch status` for a concise result. Per-checkpoint evidence is appended to `<instance>/mcu-watcher/events.jsonl`. Install the Python package with `python -m pip install -e ./adapter`. Custom JSON task packs go in `<instance>/config/mcu-watcher/tasks/`. The same Python package provides six stock MineStudio 1.16.5 profiles via `watcher_callbacks()`.
+Run the release JAR with Minecraft Java 26.3, Java 25, Fabric Loader 0.20.1 and Fabric API 0.169.0+26.3. Create a disposable single-player world with commands enabled, type `/mcu_watch enable` near the Overworld origin, then press **F8** to select and start a task. Use `/mcu_watch status` for a concise result. Per-checkpoint evidence is appended to `<instance>/mcu-watcher/events.jsonl`. Install the Python package with `python -m pip install -e ./adapter`. Custom JSON task packs go in `<instance>/config/mcu-watcher/tasks/`. For seeded scenes, use `/mcu_watch random mine_diamond_ore 1729 8` and `/mcu_watch replay`. The optional dual-entry build supports 14 task types in the MineStudio 1.16.5 engine. The six original Python-only profiles remain available via `watcher_callbacks()`.

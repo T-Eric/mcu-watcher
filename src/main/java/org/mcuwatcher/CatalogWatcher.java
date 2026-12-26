@@ -4,6 +4,11 @@ import static org.mcuwatcher.WatcherModel.*;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.LongArgumentType;
+import org.mcuwatcher.scenes.SceneGenerator;
+import org.mcuwatcher.scenes.Arena;
+import org.mcuwatcher.scenes.SceneGenerator.Mode;
 import com.mojang.logging.LogUtils;
 import java.io.IOException;
 import java.io.PrintWriter;
@@ -66,6 +71,7 @@ public final class CatalogWatcher implements ClientModInitializer {
     private volatile boolean inventoryScreen;
     private Run run;
     private Request pending;
+    private Definition replay;
     private int runNumber;
     private long sequence;
     private int timerRun;
@@ -105,7 +111,10 @@ public final class CatalogWatcher implements ClientModInitializer {
                 pending = null;
                 try {
                     begin(request.player, request.definition, "manual");
-                    request.player.sendSystemMessage(Component.literal("Watcher running: " + request.definition.id()));
+                    var scene = request.definition.scene();
+                    String info = scene == null ? "" : " · " + scene.get("theme").getAsString() +
+                            " · seed " + scene.get("seed").getAsString() + " #" + scene.get("index").getAsInt();
+                    request.player.sendSystemMessage(Component.literal("Watcher running: " + request.definition.id() + info));
                 } catch (RuntimeException error) {
                     log("setup_failed", null, Map.of("requested", request.definition.id(), "reason", error.toString()));
                     request.player.sendSystemMessage(Component.literal("Watcher setup failed: " + error.getMessage()));
@@ -117,6 +126,8 @@ public final class CatalogWatcher implements ClientModInitializer {
             if (run != null && run.running() && run.level.getServer() == server) finish(run, "aborted", "world_closed");
             pending = null;
             view = null;
+            replay = null;
+            run = null;
         });
     }
 
@@ -168,8 +179,11 @@ public final class CatalogWatcher implements ClientModInitializer {
     }
 
     private int request(CommandSourceStack source, String id) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        return request(source, id, definitions.get(id));
+    }
+
+    private int request(CommandSourceStack source, String id, Definition definition) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         var player = source.getPlayerOrException();
-        var definition = definitions.get(id);
         if (definition == null) {
             source.sendFailure(Component.translatable("mcuwatcher.unknown_task", id));
             return 0;
@@ -192,6 +206,11 @@ public final class CatalogWatcher implements ClientModInitializer {
                 return 1;
             });
             root.then(Commands.literal("start").then(taskArgument()));
+            root.then(Commands.literal("random").then(sceneArgument(Mode.STANDARD)));
+            root.then(Commands.literal("corner").then(sceneArgument(Mode.CORNER)));
+            root.then(Commands.literal("wide").then(sceneArgument(Mode.WIDE)));
+            root.then(Commands.literal("replay").executes(ctx ->
+                    request(ctx.getSource(), "replay", replay)));
             root.then(taskArgument());
             root.then(Commands.literal("enable").requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS)).executes(context -> {
                 var player = context.getSource().getPlayerOrException();
@@ -236,6 +255,33 @@ public final class CatalogWatcher implements ClientModInitializer {
         return Commands.argument("task", StringArgumentType.word())
                 .suggests((context, suggestions) -> SharedSuggestionProvider.suggest(definitions.keySet(), suggestions))
                 .executes(context -> request(context.getSource(), StringArgumentType.getString(context, "task")));
+    }
+
+    private com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, String> sceneArgument(Mode mode) {
+        var supported = mode.supported();
+        return Commands.argument("task", StringArgumentType.word())
+                .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(supported, builder))
+                .executes(ctx -> random(ctx, java.util.concurrent.ThreadLocalRandom.current().nextLong(1L << 52), 1, mode))
+                .then(Commands.argument("seed",LongArgumentType.longArg())
+                        .executes(ctx -> random(ctx, LongArgumentType.getLong(ctx,"seed"),1,mode))
+                        .then(Commands.argument("index",IntegerArgumentType.integer(1))
+                                .executes(ctx -> random(ctx, LongArgumentType.getLong(ctx,"seed"),
+                                        IntegerArgumentType.getInteger(ctx,"index"),mode))));
+    }
+
+    private int random(com.mojang.brigadier.context.CommandContext<CommandSourceStack> ctx,
+                       long seed, int index, Mode mode) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        String id = StringArgumentType.getString(ctx,"task");
+        try {
+            var generated = SceneGenerator.compile(id,seed,index,mode);
+            var definition = JSON.fromJson(generated.task(), Definition.class);
+            WatcherModel.validateDefinition(definition);
+            WatcherSensors.validate(definition);
+            return request(ctx.getSource(),id,definition);
+        } catch (IOException | RuntimeException ex) {
+            ctx.getSource().sendFailure(Component.literal("MCU Watcher: " + ex.getMessage()));
+            return 0;
+        }
     }
 
     public static CatalogWatcher instance() { return instance; }
@@ -290,10 +336,16 @@ public final class CatalogWatcher implements ClientModInitializer {
         current.definition.steps().forEach(goal -> WatcherSensors.prime(current, goal.checks()));
         var ready = assertReady(current);
         run = current;
-        log("started", current, Map.of("variant", variant, "player", WatcherSensors.playerState(current),
-                "setup_checks", ready.evidence, "start_tick", current.startTick,
-                "scope", definition.scope(),
-                "goals", definition.steps().stream().map(Goal::id).toList()));
+        replay = definition;
+        var details = new LinkedHashMap<String,Object>();
+        details.put("variant", variant);
+        details.put("player", WatcherSensors.playerState(current));
+        details.put("setup_checks", ready.evidence);
+        details.put("start_tick", current.startTick);
+        details.put("scope", definition.scope());
+        details.put("goals", definition.steps().stream().map(Goal::id).toList());
+        if (definition.scene() != null) details.put("scene",definition.scene());
+        log("started",current,details);
         publish(current);
         return current;
     }
@@ -311,12 +363,14 @@ public final class CatalogWatcher implements ClientModInitializer {
 
     static AABB area(Definition definition) {
         double y = definition.start()[1];
-        return new AABB(-10, Math.max(y - 5, -64), -6, 11, y + 11, 19);
+        Arena bounds = Arena.of(definition.scene());
+        return new AABB(-bounds.radius, Math.max(y - 5, -64), bounds.north, bounds.radius+1, y + 11, Arena.SOUTH+1);
     }
 
     private static void setup(ServerPlayer player, Definition definition) {
         var level = player.level();
         var area = area(definition);
+        var bounds = Arena.of(definition.scene());
         var y = (int) definition.start()[1];
         var lo = BlockPos.containing(area.minX, area.minY, area.minZ);
         var hi = BlockPos.containing(area.maxX - 1, area.maxY - 1, area.maxZ - 1);
@@ -327,9 +381,9 @@ public final class CatalogWatcher implements ClientModInitializer {
                 "gamerule minecraft:keep_inventory true", "gamerule minecraft:show_advancement_messages false",
                 "gamerule minecraft:mob_griefing false", "difficulty normal", "weather clear", "time set day",
                 "gamemode survival @s", "effect clear @s", "clear @s", "experience set @s 0 levels", "experience set @s 0 points",
-                "fill -10 " + lo.getY() + " -6 10 " + hi.getY() + " 18 minecraft:air",
-                "fill -10 " + (y - 1) + " -6 10 " + (y - 1) + " 18 minecraft:smooth_stone",
-                "fill -10 " + Math.max(-64, y - 4) + " -6 10 " + (y - 2) + " 18 minecraft:stone")) {
+                bounds.fill("fill",lo.getY(),hi.getY(),"air"),
+                bounds.fill("fill",y-1,y-1,"smooth_stone"),
+                bounds.fill("fill",Math.max(-64,y-4),y-2,"stone"))) {
             perform(player, cmd, false);
         }
         if ("combat".equals(definition.family())) {

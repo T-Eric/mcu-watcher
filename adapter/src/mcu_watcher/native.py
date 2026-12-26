@@ -13,7 +13,7 @@ import time
 
 
 @contextmanager
-def native_engine(java, directory, work, log_path, *, mod_probe=None):
+def native_engine(java, directory, work, log_path, *, mod_probe=None, watcher_jar=None):
     jar = (directory / 'engine/build/libs/mcprec-6.13.jar').resolve()
     if not jar.is_file():
         raise FileNotFoundError(jar)
@@ -24,9 +24,17 @@ def native_engine(java, directory, work, log_path, *, mod_probe=None):
     with socket.socket() as reservation:
         reservation.bind(('127.0.0.1', 0))
         port = reservation.getsockname()[1]
+    launch = ['-jar', str(jar)]
+    if watcher_jar is not None:
+        import zipfile
+        with zipfile.ZipFile(watcher_jar) as archive:
+            if 'org/mcuwatcher/legacy/MineStudioMain.class' not in archive.namelist():
+                raise ValueError('Rebuild MCU Watcher using -PmineStudioJar=<mcprec-6.13.jar>')
+        launch = ['-Dmcuwatcher.malmo.local=true', '-cp',
+                  os.pathsep.join([str(Path(watcher_jar).resolve()), str(jar)]), 'org.mcuwatcher.legacy.MineStudioMain']
     with log_path.open('w', encoding='utf-8') as engine_log:
         process = subprocess.Popen(
-            [str(java), '-Djava.net.preferIPv4Stack=true', '-Xmx2G', '-jar', str(jar),
+            [str(java), '-Djava.net.preferIPv4Stack=true', '-Xmx2G', *launch,
              f'--envPort={port}', '--gameDir=.'], cwd=work, stdin=subprocess.DEVNULL,
             stdout=engine_log, stderr=subprocess.STDOUT,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
@@ -48,6 +56,8 @@ def native_engine(java, directory, work, log_path, *, mod_probe=None):
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait()
+            if watcher_jar is not None and (work / 'watcher-native.jsonl').exists():
+                shutil.copyfile(work / 'watcher-native.jsonl', log_path.with_name('watcher-native.jsonl'))
             if mod_probe is not None:
                 staged = work / 'mods/mcu-watcher.jar'
                 loaded = (work / 'mcu-watcher/events.jsonl').is_file()
@@ -57,7 +67,7 @@ def native_engine(java, directory, work, log_path, *, mod_probe=None):
 
 
 @contextmanager
-def open_native_sim(java, engine_dir, log_path, *, mod_probe=None, callbacks=None, obs_size=(224, 224)):
+def open_native_sim(java, engine_dir, log_path, *, mod_probe=None, callbacks=None, obs_size=(224, 224), watcher_jar=None):
     """Open an existing-engine connection, including on Windows."""
     engine_dir = Path(engine_dir).resolve()
     log_path = Path(log_path).resolve()
@@ -68,8 +78,22 @@ def open_native_sim(java, engine_dir, log_path, *, mod_probe=None, callbacks=Non
     from minestudio.simulator.minerl.env.malmo import MinecraftInstance
 
     with tempfile.TemporaryDirectory(prefix='watcher-', dir=engine_dir) as work:
-        with native_engine(Path(java).resolve(), engine_dir, Path(work), log_path, mod_probe=mod_probe) as port:
+        with native_engine(Path(java).resolve(), engine_dir, Path(work), log_path, mod_probe=mod_probe, watcher_jar=watcher_jar) as port:
             env = MinecraftSim(action_type='env', callbacks=callbacks or [], obs_size=obs_size, num_empty_frames=10)
+            if watcher_jar is not None:
+                from .scenes import SceneSession
+                # The Java handler supports "drop", but HumanSurvival omits
+                # Q. Extend only this task instance, including later resets.
+                from minestudio.simulator.minerl.herobraine.hero.handlers import KeybasedCommandAction
+                task = env.env.task
+                original = task.create_actionables
+                def scene_actions():
+                    actions = original()
+                    if not any(a.to_string() == 'drop' for a in actions):
+                        actions.append(KeybasedCommandAction('drop', '16'))
+                    return actions
+                task.create_actionables = scene_actions
+                env.watcher_scenes = SceneSession(Path(work), env)
             instance = MinecraftInstance(port=port, working_dir=work, existing=True)
             instance.launch(daemonize=True)
             instance.had_to_clean = False

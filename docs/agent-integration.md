@@ -15,7 +15,56 @@ python -m mcu_watcher.telemetry /path/to/instance/mcu-watcher/events.jsonl --fol
 
 也可用 `from mcu_watcher.telemetry import events` 在自己的循环里读取。`follow=True` 是阻塞迭代，适合在独立读线程运行。脚本会从文件开头读取，接入已有日志时需要按最新 `session` 和 `run` 筛选。`--task` 只筛任务 ID。HUD 和日志代码无需额外进程或 TCP 接口。
 
-## MCU 的 MineStudio 1.16.5
+## MineStudio 1.16.5 双入口构建
+
+从 0.4.0 起，MCU Watcher 可在同一个 JAR 中提供两套入口。26.3 由 Fabric 加载。MineStudio 1.1.6 的 mcprec-6.13 通过 Java 8 类路径启动 `org.mcuwatcher.legacy.MineStudioMain`，再启动原引擎。兼容入口在集成服务器线程上执行初始化、检测和记录分步。不会修改 MineStudio 的引擎文件。该入口只用于本地独立临时实例。
+
+构建机用 JDK 25，并额外指定已经安装的引擎 JAR。该引擎仅用于编译和本机运行，不能随 Watcher 分发。使用已有的双入口成品时可以跳过构建。以下路径从独立 Mod 仓库根目录出发。
+
+```sh
+./gradlew build -PmineStudioJar=/path/to/minestudio/engine/build/libs/mcprec-6.13.jar
+./gradlew exportScenes --args="build/my-scenes 1729 10"
+python -m pip install -e ./adapter
+python -m mcu_watcher.scene_demo --java /path/to/java8/bin/java --engine-dir /path/to/minestudio --jar build/libs/mcu-watcher-0.4.1.jar --pack build/my-scenes/watcher_scenes.json --out build/demo --case mine_diamond_ore__v08 --case explore_run__v01
+```
+
+第二条命令也可以用现成 v2 题包代替。运行机使用安装了 MineStudio 1.1.6 的 Python 3.10 和 64 位 Java 8。`--engine-dir` 指向含 `engine/` 子目录的文件夹。测试输出使用新目录，省略 `--case` 会遍历包里支持的全部 ID。演示脚本使用场景坐标、视角与物品槽位来控制角色，仅用于验收。负例需要包中有 `throw_a_snowball__v01`。
+
+### 用自己的策略操作
+
+```python
+from pathlib import Path
+from mcu_watcher.native import open_native_sim
+from mcu_watcher.scenes import load_scenes
+
+scenes = load_scenes("build/my-scenes/watcher_scenes.json")
+with open_native_sim("/path/to/java8/bin/java", "/path/to/minestudio",
+                     Path("build/session/engine.log"),
+                     watcher_jar="build/libs/mcu-watcher-0.4.1.jar") as env:
+    env.reset()
+    session = env.watcher_scenes
+    obs, info = session.start(scenes["mine_diamond_ore__v08"])
+    for _ in range(1200):
+        action = env.noop_action()  # Replace with your policy output.
+        action["camera"] = [0.0, 0.0]  # Relative pitch and yaw in degrees.
+        obs, reward, done, truncated, info = session.step(action)
+        if done or truncated or info["watcher"].get("status") in {"passed","failed"}:
+            break
+```
+
+首局先执行 `env.reset()`。同一实例后续直接调用 `session.start(spec)`。`session.step` 调用引擎原生 `env.step`，再附加最新的 `info["watcher"]`。使用 `env.noop_action()` 的键，包括 forward、jump、attack、use、hotbar.1 至 hotbar.9 等。该适配器为这一个环境额外启用原生丢弃动作 `drop`。相机为 [俯仰增量, 偏航增量]。仅把协议约定的观测提供给模型。原生证据在关闭引擎后写入 `engine.log` 旁的 `watcher-native.jsonl`。首条记录为 engine_loaded。记录采用 `backend=mcprec-6.13`、`clock=server_tick`，区分 started、split、finished。JSON 状态在事件发生时更新，可能落后当前画面一个或多个环境步。服务器采样不保证每个 tick 都采到，短暂状态可能漏检。
+
+兼容列表包含以下 14 种原子任务，每种可载入不同种子和序号。
+
+- 采掘有 mine_diamond_ore、mine_iron_ore、mine_obsidian、collect_dirt、collect_wood、cut_stone、find_melon、find_sand、craft_bell。
+- 操作有 throw_a_snowball、drop_an_item、make_fire_with_flint_and_steel。
+- 探索有 explore_run、explore_climb。
+
+0.4.1 的 Python 包增加 `scenes-2-wide` 下的 `explore_run` 和 `explore_climb`。对 `--wide` 导出的全套 140 局执行 `scene_demo` 时省略所有 `--case`，会筛选出这两题的 20 局并追加空动作测试。需要使用同版本 JAR 和 Python 包。常规场景的支持范围不变。
+
+兼容入口只处理已声明的场景。它将部分 26.3 方块和物品映射为旧版可用 ID，跳过 1.16.5 没有的局部群系命令，使用 1.16.5 本身的天气和贴图。采矿判定基于实际目标准星、对应工具、目标消失、破坏统计、拾取统计和库存净增。铁矿掉落为 iron_ore。此处无法复用新版原始掉落物 UUID 绑定，丢弃判定限初始石头，雪球与点火使用物品统计。跑图检测按目标区域和累计位移执行。不要把不同后端下同名任务的得分视为等价。静态题包来自可信的场景导出程序。兼容入口不向网络暴露命令接口。
+
+## 仅用 Python 回调的原六题
 
 MCU 使用的官方 `mcprec-6.13.jar` 通过其 1.16.5 引擎入口启动。本项目的 Fabric JAR 需要 26.3、Java 25、Fabric Loader 和对应的游戏类。实测把同一发行 JAR 放入独立旧引擎的 `mods/` 后，旧引擎能继续玩，Watcher 的 Java 入口未运行。这里用 MineStudio 的 Python 回调推进分步。
 
@@ -28,7 +77,7 @@ python -m pip install -e './adapter[minestudio]' 'numpy<2' 'opencv-python-headle
 python -m mcu_watcher.minestudio_demo --java 'C:/Path/To/Java8/bin/java.exe' --engine-dir 'C:/MineStudio' --out build/minestudio-check
 ```
 
-更换 `--out` 可以再跑一轮。`--task <id>` 限定任务，可复用。复现入口驱动真实游戏动作，写入 `results.json`、每题 JSONL 和引擎日志，另用空动作验证雪球不会通过。增加 `--probe-fabric build/libs/mcu-watcher-0.3.0.jar` 会额外记录放入旧引擎的 JAR 哈希及 Java 入口是否运行。
+更换 `--out` 可以再跑一轮。`--task <id>` 限定任务，可复用。复现入口驱动真实游戏动作，写入 `results.json`、每题 JSONL 和引擎日志，另用空动作验证雪球不会通过。增加 `--probe-fabric build/libs/mcu-watcher-0.4.1.jar` 会额外记录放入旧引擎的 JAR 哈希及 Java 入口是否运行。
 
 ### 接入策略
 

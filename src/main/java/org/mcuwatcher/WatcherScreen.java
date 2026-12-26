@@ -17,6 +17,7 @@ final class WatcherScreen extends Screen {
     private Button previous;
     private Button next;
     private Button start;
+    private Button random;
     private Button stop;
     private EditBox search;
     private int family;
@@ -60,13 +61,20 @@ final class WatcherScreen extends Screen {
             page++;
             updateRows();
         });
-        start = button(Component.translatable("mcuwatcher.start"), x + available - 145, actions, 72, ignored -> {
+        start = button(Component.translatable("mcuwatcher.start"), x + available - 112, actions, 54, ignored -> {
             send("start " + selected);
             onClose();
         });
-        stop = button(Component.translatable("mcuwatcher.stop"), x + available - 69, actions, 69, ignored -> {
+        stop = button(Component.translatable("mcuwatcher.stop"), x + available - 55, actions, 55, ignored -> {
             send("stop");
             onClose();
+        });
+        random = button(Component.translatable("mcuwatcher.random"), x + 60, actions, Math.min(110, available-176), ignored -> {
+            String base = org.mcuwatcher.scenes.SceneGenerator.base(selected);
+            if (base != null) {
+                send((selected.endsWith("_wide")?"wide ":"random ") + base);
+                onClose();
+            }
         });
         button(hudText(), x, height - 25, 100, pressed -> {
             watcher.toggleHud();
@@ -111,6 +119,7 @@ final class WatcherScreen extends Screen {
         previous.active = page > 0;
         next.active = (page + 1) * rows.length < matches.size();
         start.active = !selected.isEmpty() && CatalogWatcher.examEnabled(minecraft.getSingleplayerServer());
+        random.active = start.active && org.mcuwatcher.scenes.SceneGenerator.base(selected) != null;
         var run = watcher.snapshot();
         stop.active = run != null && "running".equals(run.status());
     }
